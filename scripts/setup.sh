@@ -14,7 +14,7 @@ append_env() {
   local value="$2"
   [[ "$value" != *$'\n'* && "$value" != *$'\r'* ]] \
     || fail "$name must not contain a newline"
-  printf '%s=%s\n' "$name" "$value" >> "$GITHUB_ENV"
+  [[ "$configure_environment" == "false" ]] || printf '%s=%s\n' "$name" "$value" >> "$GITHUB_ENV"
   export "$name=$value"
 }
 
@@ -45,7 +45,9 @@ if [[ -n "$INPUT_OIDC_AUDIENCE" && "$has_oidc_namespace" == "no" ]]; then
   fail "oidc-audience requires oidc-namespace and oidc-service-slug"
 fi
 
-if [[ "$has_oidc_namespace" == "yes" && -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
+# A supplied API key takes precedence over OIDC, so it must not require
+# the workflow to grant an otherwise unused id-token permission.
+if [[ "$has_oidc_namespace" == "yes" && -z "$INPUT_API_KEY" && -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
   fail "OIDC authentication requires an ID token. Add 'permissions: id-token: write' to your workflow or job."
 fi
 
@@ -72,6 +74,12 @@ case "$oidc_auth_only" in
   true|false) ;;
   *) fail "oidc-auth-only must be true or false" ;;
 esac
+configure_environment="$(printf '%s' "$INPUT_CONFIGURE_ENVIRONMENT" | tr '[:upper:]' '[:lower:]')"
+case "$configure_environment" in
+  true|false) ;;
+  *) fail "configure-environment must be true or false" ;;
+esac
+
 if [[ "$oidc_auth_only" == "true" ]]; then
   echo "::warning::The 'oidc-auth-only' input is deprecated; use 'export-auth-token'. Both resolve credentials through 'cloudsmith credential-helper generic'."
   export_auth_token="true"
@@ -111,7 +119,7 @@ for value in "$resolved_version" "$target" "$bin_dir" "$executable"; do
 done
 [[ -x "$executable" ]] || fail "Cloudsmith executable was not installed at $executable"
 
-printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
+[[ "$configure_environment" == "false" ]] || printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
 export PATH="$bin_dir:$PATH"
 
 if [[ -n "$INPUT_API_KEY" ]]; then
@@ -129,7 +137,7 @@ if [[ "$has_oidc_namespace" == "yes" ]]; then
     audience="https://github.com/${GITHUB_REPOSITORY_OWNER}"
   fi
 
-  append_env CLOUDSMITH_ORG "$INPUT_OIDC_NAMESPACE"
+  append_env CLOUDSMITH_WORKSPACE "$INPUT_OIDC_NAMESPACE"
   append_env CLOUDSMITH_SERVICE_SLUG "$INPUT_OIDC_SERVICE_SLUG"
   append_env CLOUDSMITH_OIDC_AUDIENCE "$audience"
 fi
@@ -140,12 +148,12 @@ if [[ -n "$api_host" && "$api_host" != *"://"* ]]; then
   api_host="https://$api_host"
 fi
 [[ -z "$api_host" ]] || append_env CLOUDSMITH_API_HOST "$api_host"
-[[ -z "$INPUT_API_PROXY" ]] || append_env CLOUDSMITH_API_PROXY "$INPUT_API_PROXY"
+[[ -z "$INPUT_API_PROXY" ]] || append_env CLOUDSMITH_PROXY "$INPUT_API_PROXY"
 [[ -z "$INPUT_API_USER_AGENT" ]] || append_env CLOUDSMITH_API_USER_AGENT "$INPUT_API_USER_AGENT"
 
 case "$api_ssl_verify" in
-  true) append_env CLOUDSMITH_WITHOUT_API_SSL_VERIFY "false" ;;
-  false) append_env CLOUDSMITH_WITHOUT_API_SSL_VERIFY "true" ;;
+  true) append_env CLOUDSMITH_SSL_VERIFY "true" ;;
+  false) append_env CLOUDSMITH_SSL_VERIFY "false" ;;
 esac
 
 exported_token=""

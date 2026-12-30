@@ -17,7 +17,7 @@ Install the standalone [Cloudsmith CLI](https://github.com/cloudsmith-io/cloudsm
 | Runners | Linux, macOS, and Windows |
 | Architectures | x86-64, plus Linux and macOS ARM64 |
 | Runtime dependencies | No Python or Node.js; `export-auth-token` additionally uses `jq` on Linux and macOS |
-| Version selection | Latest release or a specific CLI version |
+| Version selection | A CLI version pinned by each action release, a specific CLI version, or the latest release |
 
 ## Quick start
 
@@ -96,7 +96,7 @@ An authentication method is required: provide `api-key`, or provide both `oidc-n
 
 | Input | Description | Required | Default |
 | --- | --- | --- | --- |
-| `cli-version` | CLI version to install, such as `1.20.0` | No | `latest` |
+| `cli-version` | CLI version to install, such as `1.20.0`, or `latest` | No | The CLI version that the action release pins |
 | `install-directory` | Root directory for versioned CLI installations | No | `RUNNER_TEMP/cloudsmith-cli` |
 | `verify-auth` | Run `cloudsmith whoami` after setup | No | `false` |
 
@@ -110,6 +110,7 @@ An authentication method is required: provide `api-key`, or provide both `oidc-n
 | `oidc-audience` | Audience requested for the GitHub OIDC token | No | `https://github.com/{repository-owner}` |
 | `export-auth-token` | Resolve the effective credential through `cloudsmith credential-helper generic`, export its password as `CLOUDSMITH_API_KEY`, and export its username as `CLOUDSMITH_USERNAME` (requires CLI 1.21.0+) | No | `false` |
 | `oidc-auth-only` | Deprecated alias for `export-auth-token`; when `true`, it enables the same credential-helper flow | No | `false` |
+| `configure-environment` | Add the CLI to `PATH` and export the `CLOUDSMITH_*` variables for later steps. Set to `false` to get the results from the step outputs only | No | `true` |
 
 ### API configuration inputs
 
@@ -127,7 +128,7 @@ An authentication method is required: provide `api-key`, or provide both `oidc-n
 | `cli-version` | Resolved Cloudsmith CLI version |
 | `target` | Resolved binary target, such as `linux-x86_64-gnu` |
 | `cli-path` | Absolute path to the Cloudsmith CLI executable |
-| `bin-directory` | Directory added to `PATH` for later steps |
+| `bin-directory` | Directory of the CLI executable, added to `PATH` for later steps when `configure-environment` is `true` |
 | `oidc-token` | Effective authentication token resolved when `export-auth-token` or its `oidc-auth-only` alias is enabled (masked in logs; retained for compatibility) |
 
 Access an output through the action step's `id`:
@@ -147,16 +148,33 @@ steps:
 
 The action configures later steps by exporting the environment variables that correspond to the supplied inputs.
 
+Set `configure-environment: "false"` to keep the CLI off `PATH` and the `CLOUDSMITH_*` variables out of the job environment. The action still authenticates and verifies within its own step, and later steps use the `cli-path` and `oidc-token` outputs. Use this when other steps in the job must not see the credential, or when the job tests or builds another copy of the CLI:
+
+```yaml
+- uses: cloudsmith-io/cloudsmith-cli-action@v3
+  id: cloudsmith
+  with:
+    oidc-namespace: your-org
+    oidc-service-slug: your-service-account
+    export-auth-token: "true"
+    configure-environment: "false"
+
+- name: Install dependencies from Cloudsmith
+  env:
+    PIP_INDEX_URL: https://token:${{ steps.cloudsmith.outputs.oidc-token }}@dl.cloudsmith.io/basic/your-org/your-repo/python/simple/
+  run: pip install -r requirements.txt
+```
+
 | Input | Environment variable |
 | --- | --- |
 | `api-key` | `CLOUDSMITH_API_KEY` |
-| `oidc-namespace` | `CLOUDSMITH_ORG` |
+| `oidc-namespace` | `CLOUDSMITH_WORKSPACE` |
 | `oidc-service-slug` | `CLOUDSMITH_SERVICE_SLUG` |
 | `oidc-audience` | `CLOUDSMITH_OIDC_AUDIENCE` |
 | `api-host` | `CLOUDSMITH_API_HOST` |
-| `api-proxy` | `CLOUDSMITH_API_PROXY` |
+| `api-proxy` | `CLOUDSMITH_PROXY` |
 | `api-user-agent` | `CLOUDSMITH_API_USER_AGENT` |
-| `api-ssl-verify` | `CLOUDSMITH_WITHOUT_API_SSL_VERIFY` |
+| `api-ssl-verify` | `CLOUDSMITH_SSL_VERIFY` |
 | `export-auth-token` | `CLOUDSMITH_API_KEY` (effective credential) and `CLOUDSMITH_USERNAME` (`token`) |
 
 ## Publish a package
@@ -222,6 +240,34 @@ By default the action no longer receives or exposes the Cloudsmith access token;
 The action no longer writes a configuration file. Values supplied through `api-host`, `api-proxy`, `api-ssl-verify`, and `api-user-agent` are exported as `CLOUDSMITH_*` environment variables for later steps.
 
 </details>
+
+## Verify an action release
+
+For a release marked **Immutable** on [GitHub](https://github.com/cloudsmith-io/cloudsmith-cli-action/releases), set `TAG` to its full version tag and verify the signed release with the [GitHub CLI](https://cli.github.com/manual/gh_release_verify).
+
+```bash
+gh release verify "$TAG" --repo cloudsmith-io/cloudsmith-cli-action
+```
+
+The attestation binds the version tag to the action's Git commit. The floating `v3` tag follows verified releases. Pin the full commit SHA in `uses:` to keep a workflow on one revision. The installer separately checks the SHA-256 digest of the downloaded Cloudsmith CLI archive.
+
+The release workflow signs the composite action and its runtime files on `master` before it creates the tag. Releases with this proof include `attestation.json`. To check a release, set `COMMIT` to its full commit SHA, check out that commit and download the bundle into the checkout. Then check that the bundle signs each runtime file under its own name.
+
+```bash
+(
+  set -euo pipefail
+  for file in action.yml scripts/setup.sh scripts/setup.ps1 installer/install.sh \
+    installer/install.ps1 installer/VERSION installer/SHA256SUMS; do
+    subjects="$(gh attestation verify "$file" --bundle attestation.json \
+      --repo cloudsmith-io/cloudsmith-cli-action --deny-self-hosted-runners \
+      --signer-workflow cloudsmith-io/cloudsmith-cli-action/.github/workflows/provenance.yml \
+      --signer-digest "$COMMIT" --source-digest "$COMMIT" --source-ref refs/heads/master \
+      --format json --jq '.[].verificationResult.statement.subject[] | .digest.sha256 + "  " + .name')"
+    grep -Fxq "$(shasum -a 256 "$file" | cut -d' ' -f1)  ${file##*/}" <<<"$subjects"
+  done
+  echo "All runtime files verified"
+)
+```
 
 ## Contributing
 

@@ -40,6 +40,7 @@ export INPUT_CLI_VERSION=latest INPUT_INSTALL_DIRECTORY="" INPUT_API_KEY=""
 export INPUT_OIDC_NAMESPACE=test-org INPUT_OIDC_SERVICE_SLUG=pull-only INPUT_OIDC_AUDIENCE=""
 export INPUT_API_HOST="" INPUT_API_PROXY="" INPUT_API_SSL_VERIFY="" INPUT_API_USER_AGENT=""
 export INPUT_VERIFY_AUTH=true INPUT_EXPORT_AUTH_TOKEN=true INPUT_OIDC_AUTH_ONLY=false
+export INPUT_CONFIGURE_ENVIRONMENT=true
 unset CLOUDSMITH_API_KEY
 
 run_setup() {
@@ -67,8 +68,20 @@ test "$(cat "$test_root/exchanges.log")" = $'pull-only\npush-capable'
 test "$(wc -l < "$test_root/helper.log" | tr -d ' ')" = 2
 
 # Explicit API keys still win, even with OIDC inputs and an inherited token.
+# They must not require GitHub's OIDC permission when it is not in use.
 export INPUT_API_KEY=explicit-key
+unset ACTIONS_ID_TOKEN_REQUEST_URL
 run_setup explicit-key
+
+# OIDC-only authentication must continue to reject a missing ID token.
+export INPUT_API_KEY=""
+if bash "$setup_script" > "$test_root/missing-id-token.log" 2>&1; then
+  echo "OIDC-only authentication unexpectedly succeeded without an ID token" >&2
+  exit 1
+fi
+grep -F 'OIDC authentication requires an ID token' "$test_root/missing-id-token.log"
+export ACTIONS_ID_TOKEN_REQUEST_URL=https://example.invalid/oidc
+export INPUT_API_KEY=explicit-key
 export INPUT_OIDC_NAMESPACE="" INPUT_OIDC_SERVICE_SLUG="" INPUT_API_KEY=api-only-key
 run_setup api-only-key
 test "$(cat "$test_root/exchanges.log")" = $'pull-only\npush-capable'
@@ -87,4 +100,27 @@ export INPUT_API_KEY="" INPUT_OIDC_NAMESPACE=test-org INPUT_OIDC_SERVICE_SLUG=al
 export INPUT_OIDC_AUTH_ONLY=true
 run_setup token-alias-service
 test "$(cat "$test_root/exchanges.log")" = $'pull-only\npush-capable\nalias-service'
+
+# Without configure-environment, later steps get no PATH entry and no
+# CLOUDSMITH_* variables. The results are step outputs only.
+export INPUT_OIDC_AUTH_ONLY=false INPUT_EXPORT_AUTH_TOKEN=true INPUT_CONFIGURE_ENVIRONMENT=false
+export INPUT_OIDC_SERVICE_SLUG=outputs-only INPUT_API_HOST=api.example.invalid
+unset CLOUDSMITH_API_KEY CLOUDSMITH_USERNAME CLOUDSMITH_WORKSPACE CLOUDSMITH_SERVICE_SLUG
+unset CLOUDSMITH_OIDC_AUDIENCE CLOUDSMITH_API_HOST
+: > "$GITHUB_ENV"
+: > "$GITHUB_OUTPUT"
+: > "$GITHUB_PATH"
+bash "$setup_script"
+test ! -s "$GITHUB_ENV"
+test ! -s "$GITHUB_PATH"
+test "$(tail -n 1 "$test_root/verified.log")" = token-outputs-only
+grep -Fx "oidc-token=token-outputs-only" "$GITHUB_OUTPUT"
+grep -Fx "cli-path=$test_root/bin/cloudsmith" "$GITHUB_OUTPUT"
+
+export INPUT_CONFIGURE_ENVIRONMENT=maybe
+if bash "$setup_script" > "$test_root/bad-configure.log" 2>&1; then
+  echo "An invalid configure-environment value was accepted" >&2
+  exit 1
+fi
+grep -F 'configure-environment must be true or false' "$test_root/bad-configure.log"
 echo "Bash setup tests passed"

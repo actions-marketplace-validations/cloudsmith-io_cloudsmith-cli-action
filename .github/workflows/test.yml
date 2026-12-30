@@ -3,6 +3,10 @@ name: Test
 on:
   push:
   workflow_dispatch: {}
+  workflow_call:
+    secrets:
+      CLOUDSMITH_API_KEY:
+        required: false
 
 permissions:
   contents: read
@@ -18,7 +22,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -26,6 +30,8 @@ jobs:
         run: |
           bash -n scripts/setup.sh
           bash -n scripts/test-setup.sh
+          bash -n scripts/bump-cli-version.sh
+          bash -n scripts/test-bump-cli-version.sh
           sh -n installer/install.sh
 
       - name: Install ShellCheck
@@ -35,6 +41,10 @@ jobs:
         run: |
           shellcheck --severity=style scripts/setup.sh
           shellcheck --severity=style scripts/test-setup.sh
+          shellcheck --severity=style scripts/bump-cli-version.sh
+          shellcheck --severity=style scripts/test-bump-cli-version.sh
+          shellcheck --severity=style scripts/release-version.sh scripts/publish-release.sh scripts/test-publish-release.sh
+          shellcheck --severity=style scripts/verify-provenance.sh scripts/test-verify-provenance.sh
           shellcheck --shell=sh --severity=style installer/install.sh
 
   lint-powershell:
@@ -43,7 +53,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -85,7 +95,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Checkout
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -93,6 +103,19 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: bash scripts/test-setup.sh
+
+      - name: Test CLI version bump
+        if: runner.os != 'Windows'
+        shell: bash
+        run: bash scripts/test-bump-cli-version.sh
+
+      - name: Test release verification
+        if: runner.os != 'Windows'
+        run: bash scripts/test-publish-release.sh
+
+      - name: Test provenance verification
+        if: runner.os != 'Windows'
+        run: bash scripts/test-verify-provenance.sh
 
       - name: Test PowerShell setup
         if: runner.os == 'Windows'
@@ -105,7 +128,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Checkout
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -132,7 +155,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -163,11 +186,23 @@ jobs:
           test -n "$OUTPUT_BIN_DIRECTORY"
           cloudsmith --version | tr -d '\r' | grep -Fx "CLI Package Version: $OUTPUT_CLI_VERSION"
 
+      - name: Check the pinned CLI version
+        shell: bash
+        env:
+          OUTPUT_CLI_VERSION: ${{ steps.setup.outputs.cli-version }}
+        run: |
+          set -euo pipefail
+          pinned_version="$(tr -d '\r' < action.yml | awk '
+            /^  cli-version:/ { in_cli_version = 1 }
+            in_cli_version && /^    default:/ { gsub(/"/, "", $2); print $2; exit }
+          ')"
+          test "$OUTPUT_CLI_VERSION" = "$pinned_version"
+
       - name: Check exported environment
         shell: bash
         run: |
           set -euo pipefail
-          test "$CLOUDSMITH_ORG" = "placeholder-namespace"
+          test "$CLOUDSMITH_WORKSPACE" = "placeholder-namespace"
           test "$CLOUDSMITH_SERVICE_SLUG" = "placeholder-service"
           test "$CLOUDSMITH_OIDC_AUDIENCE" = "https://github.com/$GITHUB_REPOSITORY_OWNER"
 
@@ -180,7 +215,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -212,13 +247,39 @@ jobs:
           test "$CLOUDSMITH_OIDC_AUDIENCE" = "test-audience"
           cloudsmith --version | tr -d '\r' | grep -Fx "CLI Package Version: 1.20.1"
 
+  test-latest-version:
+    name: Install latest version
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Cloudsmith CLI
+        id: setup
+        uses: $/
+        with:
+          cli-version: latest
+          api-key: placeholder-key
+
+      - name: Check installation
+        shell: bash
+        env:
+          OUTPUT_CLI_VERSION: ${{ steps.setup.outputs.cli-version }}
+        run: |
+          set -euo pipefail
+          test -n "$OUTPUT_CLI_VERSION"
+          cloudsmith --version | tr -d '\r' | grep -Fx "CLI Package Version: $OUTPUT_CLI_VERSION"
+
   test-input-validation:
     name: Input validation
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -293,7 +354,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -345,7 +406,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -372,3 +433,51 @@ jobs:
       - name: whoami from PATH
         shell: bash
         run: cloudsmith whoami
+
+  test-outputs-only:
+    name: Outputs only (${{ matrix.os }})
+    needs: auth-gate
+    if: needs.auth-gate.outputs.has-api-key == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install and authenticate
+        id: setup
+        uses: $/
+        with:
+          api-key: ${{ secrets.CLOUDSMITH_API_KEY }}
+          export-auth-token: "true"
+          configure-environment: "false"
+          verify-auth: "true"
+
+      - name: Check that later steps get no CLI or credential
+        shell: bash
+        run: |
+          set -euo pipefail
+          if env | grep -q '^CLOUDSMITH_'; then
+            echo "A CLOUDSMITH_ variable reached the job environment" >&2
+            exit 1
+          fi
+          if command -v cloudsmith; then
+            echo "The CLI is on PATH" >&2
+            exit 1
+          fi
+
+      - name: whoami with the outputs
+        shell: bash
+        env:
+          CLI_PATH: ${{ steps.setup.outputs.cli-path }}
+          CLOUDSMITH_API_KEY: ${{ steps.setup.outputs.oidc-token }}
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDSMITH_API_KEY"
+          "$CLI_PATH" whoami

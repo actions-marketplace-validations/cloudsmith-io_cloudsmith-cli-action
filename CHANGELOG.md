@@ -8,6 +8,83 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ---
 
+## [3.5.1] - 2026-12-10
+---
+### Changed
+
+- Pin the default `cli-version` to Cloudsmith CLI 1.32.3.
+
+## [3.5.0] - 2026-12-09
+---
+### Added
+
+- The `configure-environment` input. Set it to `false` to keep the CLI off `PATH` and the `CLOUDSMITH_*` variables out of the job environment. The results are then step outputs only.
+
+## [3.4.1] - 2026-12-04
+---
+### Changed
+
+- Pin the default `cli-version` to Cloudsmith CLI 1.32.2.
+
+## [3.4.0] - 2026-12-04
+---
+### Changed
+
+- Pin the default `cli-version` to Cloudsmith CLI 1.32.1.
+
+### Fixed
+
+- A Cloudsmith CLI release with a new major version now releases a new major version of the action. For example, Cloudsmith CLI 2.0.0 releases `v4`, and the `v3` tag keeps Cloudsmith CLI 1.x.
+
+## [3.3.1] - 2026-11-26
+---
+### Changed
+
+- Pin the default `cli-version` to Cloudsmith CLI 1.32.0.
+
+## [3.3.0] - 2026-11-24
+---
+### Changed
+
+- Export the non-deprecated CLI environment variables: `oidc-namespace` now sets `CLOUDSMITH_WORKSPACE` (was `CLOUDSMITH_ORG`), `api-proxy` sets `CLOUDSMITH_PROXY` (was `CLOUDSMITH_API_PROXY`), and `api-ssl-verify` sets `CLOUDSMITH_SSL_VERIFY` (was `CLOUDSMITH_WITHOUT_API_SSL_VERIFY`). This removes the CLI's deprecation warnings. Older pinned CLI versions ignore variables they do not support: `CLOUDSMITH_WORKSPACE` needs CLI 1.27.0+, and `CLOUDSMITH_PROXY` and `CLOUDSMITH_SSL_VERIFY` need CLI 1.30.0+.
+
+## [3.2.5] - 2026-11-23
+---
+### Changed
+
+- Pin the default `cli-version` to Cloudsmith CLI 1.31.4.
+
+## [3.2.4] - 2026-11-17
+---
+### Changed
+
+- Pin the default `cli-version` to Cloudsmith CLI 1.31.3.
+
+## [3.2.3] - 2026-11-12
+---
+### Changed
+
+- Pin the default `cli-version` to Cloudsmith CLI 1.31.1.
+
+## [3.2.2] - 2026-11-11
+---
+### Changed
+
+- Pin the default `cli-version` to Cloudsmith CLI 1.31.0.
+
+## [3.2.1] - 2026-10-28
+---
+### Changed
+
+- Pin the default `cli-version` to Cloudsmith CLI 1.30.1.
+
+## [3.2.0] - 2026-10-27
+---
+### Changed
+
+- `cli-version` now defaults to a pinned Cloudsmith CLI version (1.30.0) instead of `latest`. A workflow that pins this action to a commit SHA now installs the same CLI version on every run. Set `cli-version: latest` to keep the previous floating behavior.
+- Each Cloudsmith CLI release now opens a pull request that pins the new CLI version. When the pull request merges, the action publishes a patch release, or a minor release if unreleased changes are pending, and moves the `v3` tag.
+
 ## [3.1.1] - 2026-09-10
 ---
 ### Fixed
